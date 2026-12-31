@@ -1,12 +1,15 @@
 "use client";
-import { ChevronLeft, ChevronRight, Plus, Printer, Sparkles, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { ChevronLeft, ChevronRight, Plus, Printer, Share2, Sparkles, Trash2 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { LessonSheet } from "@/components/lesson-sheet";
 import { NewPlan } from "@/components/new-plan";
+import { ShareSheet } from "@/components/share-sheet";
 import { LessonRow, Seg, Sheet } from "@/components/ui";
 import { addDays, addMonths, cap, fmt, hrs, longDay, monthEnd, monthStart, today, weekOf, weekStart } from "@/lib/dates";
+import { planCard } from "@/lib/card";
 import { colorOf } from "@/lib/plan";
+import { toShared } from "@/lib/share";
 import { useStore } from "@/lib/store";
 import type { Lesson } from "@/lib/types";
 
@@ -17,8 +20,10 @@ export default function PlanPage() {
   const [open, setOpen] = useState<Lesson | { date: string } | null>(null);
   const [create, setCreate] = useState(false);
   const [manage, setManage] = useState(false);
+  const [share, setShare] = useState(false);
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<string | null>(null);
+  useEffect(() => { const d = new URLSearchParams(location.search).get("dia"); if (d && /^\d{4}-\d\d-\d\d$/.test(d)) setAt(d); }, []);
 
   const days = view === "week" ? weekOf(at) : (() => { const out: string[] = []; for (let d = weekStart(monthStart(at)); d <= monthEnd(at) || out.length % 7; d = addDays(d, 1)) out.push(d); return out; })();
   const of = (d: string) => s.lessons.filter((l) => l.date === d).sort((a, b) => a.position - b.position);
@@ -26,7 +31,14 @@ export default function PlanPage() {
   const drop = (d: string) => { const l = s.lessons.find((x) => x.id === drag); if (l && l.date !== d) void s.moveMany(new Map([[l.id, d]]), `Movida a ${longDay(d).toLowerCase()}`); setDrag(null); setOver(null); };
   const title = view === "week" ? `${fmt(days[0], { day: "numeric", month: "short" })} al ${fmt(days[6], { day: "numeric", month: "short" })}` : cap(fmt(at, { month: "long", year: "numeric" }));
   const shown = view === "week" ? days : days.filter((d) => d.slice(0, 7) === at.slice(0, 7));
-  const total = s.lessons.filter((l) => shown.includes(l.date)).reduce((a, l) => a + l.minutes, 0);
+  const visible = s.lessons.filter((l) => shown.includes(l.date));
+  const total = visible.reduce((a, l) => a + l.minutes, 0);
+  const draw = () => {
+    const line = (l: Lesson) => ({ text: l.title, color: colorOf(s.subjects.find((x) => x.id === l.subject_id)?.color) });
+    const groups = view === "week" ? shown.map((d) => ({ label: cap(fmt(d, { weekday: "long" })), lines: of(d).map(line) }))
+      : [...new Set(shown.map(weekStart))].map((w, i) => ({ label: `Semana ${i + 1}`, lines: shown.filter((d) => weekStart(d) === w).flatMap(of).map(line) }));
+    return planCard(view === "week" ? "Nuestra semana en casa" : "Nuestro mes en casa", `${title}, ${hrs(total)} de aprendizaje`, groups.filter((g) => g.lines.length));
+  };
 
   return (
     <>
@@ -39,6 +51,7 @@ export default function PlanPage() {
         <div className="bar-nav"><button className="icon-btn" aria-label="Anterior" onClick={() => move(-1)}><ChevronLeft size={20} /></button><button className="btn-text" onClick={() => setAt(today())}>Hoy</button><button className="icon-btn" aria-label="Siguiente" onClick={() => move(1)}><ChevronRight size={20} /></button></div>
         <span className="grow" />
         {s.plans.length > 0 && <button className="btn-text" onClick={() => setManage(true)}>Mis planes</button>}
+        {visible.length > 0 && <button className="btn-text" onClick={() => setShare(true)}><Share2 size={17} />Compartir</button>}
         <button className="icon-btn" aria-label="Imprimir" title="Imprimir" onClick={() => print()}><Printer size={19} /></button>
       </div>
       {view === "week" ? (
@@ -63,6 +76,8 @@ export default function PlanPage() {
       )}
       <LessonSheet target={open} onClose={() => setOpen(null)} />
       <NewPlan key={create ? "o" : "c"} open={create} onClose={() => setCreate(false)} onDone={(d) => { setAt(d); }} />
+      <ShareSheet open={share} onClose={() => setShare(false)} title={view === "week" ? "Compartir esta semana" : "Compartir este mes"} fileName={`homeseed-plan-${shown[0]}`} draw={draw}
+        link={{ from: shown[0], to: shown[shown.length - 1], build: (ages) => toShared(visible, s.subjects, ages) }} />
       <Sheet open={manage} onClose={() => setManage(false)} title="Mis planes">
         <ul className="plans">{[...s.plans].reverse().map((p) => { const ls = s.lessons.filter((l) => l.plan_id === p.id); return (
           <li key={p.id}><button className="row-text" onClick={() => { setAt(p.start_date); setManage(false); }}><span className="row-title">{p.title}</span><span className="row-meta">{fmt(p.start_date, { day: "numeric", month: "short" })} al {fmt(p.end_date, { day: "numeric", month: "short" })}, {ls.filter((l) => l.done).length} de {ls.length} lecciones</span></button>
