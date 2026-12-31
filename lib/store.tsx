@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { supabase } from "./supabase";
 import { nextSchoolDay } from "./dates";
 import { nextColor, writePlan, type PlanInput } from "./plan";
+import { daysOf, subjectsOf, type SharedPlan } from "./share";
 import type { Child, Entry, Family, Lesson, Plan, Subject } from "./types";
 
 type Rows = { children: Child; subjects: Subject; plans: Plan; lessons: Lesson; journal: Entry };
@@ -34,8 +35,19 @@ export async function createPlan(
   onProgress: (d: number, t: number) => void,
 ) {
   const { lessons, picks, failed, weeks } = await writePlan(input, onProgress);
+  const count = await savePlan(family, subjects, childIds, {
+    title: picks.map((p) => p.topic || p.subject).join(", "), kind: input.kind, start: input.start, source: failed === weeks ? "template" : "ai",
+  }, lessons);
+  return { count, failed, weeks };
+}
+
+type NewLesson = { date: string; subject: string; title: string; description: string; materials: string; minutes: number };
+async function savePlan(
+  family: Family, subjects: Subject[], childIds: string[],
+  info: { title: string; kind: Plan["kind"]; start: string; source: Plan["source"] }, lessons: NewLesson[],
+) {
   const known = [...subjects];
-  for (const name of [...new Set(picks.map((p) => p.subject))]) {
+  for (const name of [...new Set(lessons.map((l) => l.subject))]) {
     if (known.some((s) => s.name.toLowerCase() === name.toLowerCase())) continue;
     const { data, error } = await supabase.from("homeseed_subjects")
       .insert({ family_id: family.id, name, color: nextColor(known.map((s) => s.color)) }).select().single();
@@ -43,8 +55,8 @@ export async function createPlan(
     known.push(data as Subject);
   }
   const { data: plan, error } = await supabase.from("homeseed_plans").insert({
-    family_id: family.id, title: picks.map((p) => p.topic || p.subject).join(", ").slice(0, 160), kind: input.kind,
-    start_date: input.start, end_date: lessons[lessons.length - 1].date, source: failed === weeks ? "template" : "ai",
+    family_id: family.id, title: info.title.slice(0, 160), kind: info.kind,
+    start_date: info.start, end_date: lessons[lessons.length - 1].date, source: info.source,
   }).select().single();
   if (error) throw error;
   const rows = lessons.map((l, i) => ({
@@ -54,7 +66,35 @@ export async function createPlan(
   }));
   const ins = await supabase.from("homeseed_lessons").insert(rows);
   if (ins.error) { await supabase.from("homeseed_plans").delete().eq("id", plan.id); throw ins.error; }
-  return { count: rows.length, failed, weeks };
+  return rows.length;
+}
+
+/** Copia un plan compartido en los días de escuela de quien lo recibe. Devuelve el primer día. */
+export async function copyPlan(shared: SharedPlan, start: string, age: number) {
+  let family = await loadFamily();
+  if (!family) {
+    const r = await supabase.from("homeseed_families").insert({}).select().single();
+    if (r.error) throw r.error;
+    family = r.data as Family;
+  }
+  const [kids, subjects] = await Promise.all([
+    supabase.from("homeseed_children").select("id").eq("family_id", family.id),
+    supabase.from("homeseed_subjects").select("*").eq("family_id", family.id),
+  ]);
+  if (kids.error || subjects.error) throw kids.error ?? subjects.error;
+  let ids = kids.data.map((c) => c.id as string);
+  if (!ids.length) {
+    const c = await supabase.from("homeseed_children").insert({ family_id: family.id, name: "Mi peque", age }).select("id").single();
+    if (c.error) throw c.error;
+    ids = [c.data.id];
+  }
+  const dates = new Map<number, string>();
+  let at = "";
+  for (const day of daysOf(shared)) { at = nextSchoolDay(at || start, family.school_days, !at); dates.set(day, at); }
+  const lessons = shared.lessons.map((l) => ({ ...l, date: dates.get(l.day)! }));
+  await savePlan(family, subjects.data as Subject[], ids,
+    { title: subjectsOf(shared).join(", "), kind: dates.size > 7 ? "month" : "week", start: lessons[0].date, source: "template" }, lessons);
+  return lessons[0].date;
 }
 
 function useStoreValue(initial: Data, reload: () => Promise<void>): Data & Actions {

@@ -1,9 +1,9 @@
 "use client";
 import { CalendarPlus, Download, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { DayPicker, Stepper } from "@/components/ui";
-import { addDays, hrs, today } from "@/lib/dates";
+import { addDays, fmt, hrs, today } from "@/lib/dates";
 import { useStore } from "@/lib/store";
 import { signInWithGoogle, supabase } from "@/lib/supabase";
 
@@ -21,6 +21,14 @@ export default function Settings() {
   const [name, setName] = useState("");
   const [goal, setGoal] = useState(s.family.year_goal_hours?.toString() ?? "");
   const [busy, setBusy] = useState(false);
+  const [shares, setShares] = useState<{ code: string; start_date: string; end_date: string }[]>([]);
+  useEffect(() => { void supabase.from("homeseed_shares").select("code,start_date,end_date").order("start_date", { ascending: false }).then(({ data }) => setShares(data ?? [])); }, []);
+  const unshare = async (code: string) => {
+    if (!confirm("El enlace dejará de funcionar. Las copias que otras familias ya hicieron se conservan. ¿Continuar?")) return;
+    const { error } = await supabase.from("homeseed_shares").delete().eq("code", code);
+    if (error) return void toast.error("No se pudo desactivar. Inténtalo otra vez.");
+    setShares((x) => x.filter((y) => y.code !== code)); toast("Enlace desactivado");
+  };
 
   const calendar = () => {
     const stamp = new Date().toISOString().replace(/[-:]|\.\d+/g, "");
@@ -63,6 +71,9 @@ export default function Settings() {
           <label className="stack-s"><span className="label">Meta de horas al año <span className="muted">(opcional)</span></span><input className="input" inputMode="numeric" placeholder="Por ejemplo, 900" value={goal} onChange={(e) => setGoal(e.target.value.replace(/\D/g, "").slice(0, 4))} onBlur={() => { const n = Math.min(3000, Number(goal)) || null; setGoal(n?.toString() ?? ""); if (n !== s.family.year_goal_hours) void s.updateFamily({ year_goal_hours: n }); }} /></label>
         </section>
         <section className="card pad stack-s"><h2 className="h2">Color</h2><div className="themes" role="radiogroup" aria-label="Color">{THEMES.map(([id, label, c]) => <button key={id} role="radio" aria-checked={s.family.theme === id} onClick={() => void s.updateFamily({ theme: id })}><i style={{ background: c }} />{label}</button>)}</div></section>
+        {shares.length > 0 && <section className="card pad stack-s"><h2 className="h2">Enlaces compartidos</h2><p className="muted">Cualquiera que tenga el enlace puede ver ese plan.</p>
+          <ul className="plans">{shares.map((x) => { const label = `${fmt(x.start_date, { day: "numeric", month: "short" })} al ${fmt(x.end_date, { day: "numeric", month: "short", year: "numeric" })}`; return (
+            <li key={x.code}><a className="row-text" href={`/p/${x.code}`} target="_blank" rel="noopener noreferrer"><span className="row-title">{label}</span></a><button className="icon-btn danger" aria-label={`Desactivar enlace del ${label}`} onClick={() => void unshare(x.code)}><Trash2 size={18} /></button></li>); })}</ul></section>}
         <section className="card pad stack-s"><h2 className="h2">Tus datos</h2>
           <button className="btn-text" onClick={calendar}><CalendarPlus size={18} />Pasar a Google Calendar o Apple (.ics)</button>
           <button className="btn-text" onClick={exportAll}><Download size={18} />Descargar todo</button>

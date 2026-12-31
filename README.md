@@ -15,6 +15,9 @@ El acceso con Google solo vuelve a `*.jelyx.app` (lista de redirecciones de Supa
 Comparte proyecto de Supabase con Jelyx. Todo lo de Homeseed lleva el prefijo `homeseed_`
 (tablas, funciones) y el bucket privado `homeseed-photos`. El esquema está en `supabase/migrations`.
 
+Compartir planes con enlace (`/p/<código>`) necesita la migración `20261231000000_homeseed_shares.sql`.
+Sin ella, compartir como imagen funciona igual.
+
 ## Límites de IA
 
 `homeseed_use_ai()` permite 40 llamadas por usuaria y 1500 en total al día. Un plan mensual usa hasta 5.
